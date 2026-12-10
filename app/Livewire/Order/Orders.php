@@ -714,7 +714,19 @@ class Orders extends Component
         }
 
         // Calculate total
-        $total = $subTotal + $totalTaxAmount - $discountAmount + $chargesAmount;
+        // For tax-inclusive item mode: subTotal already includes tax, totalTaxAmount is embedded tax (don't add again)
+        // For tax-exclusive item mode: subTotal is net, totalTaxAmount is additional tax (add it)
+        // For order-level tax: subTotal is net, totalTaxAmount is additional tax (add it)
+        $taxMode = restaurant()->tax_mode ?? 'order';
+        $isInclusive = restaurant()->tax_inclusive ?? false;
+
+        if ($taxMode === 'item' && $isInclusive) {
+            // Tax-inclusive: total = subTotal (already includes tax) - discount + charges
+            $total = $subTotal - $discountAmount + $chargesAmount;
+        } else {
+            // Tax-exclusive (item or order): total = subTotal + tax - discount + charges
+            $total = $subTotal + $totalTaxAmount - $discountAmount + $chargesAmount;
+        }
 
         // Add tip if any
         if ($order->tip_amount > 0) {

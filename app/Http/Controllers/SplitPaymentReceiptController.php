@@ -709,7 +709,19 @@ class SplitPaymentReceiptController extends Controller
         }
 
         // Calculate final total
-        $total = $subtotal - $discountAmount - $loyaltyDiscountAmount - $stampDiscountAmount + $taxAmount + $chargesAmount + $tipAmount + $deliveryFee;
+        // For tax-inclusive item mode: subtotal already includes tax, taxAmount is embedded tax (don't add again)
+        // For tax-exclusive item mode: subtotal is net, taxAmount is additional tax (add it)
+        // For order-level tax: subtotal is net, taxAmount is additional tax (add it)
+        $taxMode = $order->tax_mode ?? 'order';
+        $isInclusive = restaurant()->tax_inclusive ?? false;
+
+        if ($taxMode === 'item' && $isInclusive) {
+            // Tax-inclusive: total = subtotal - discounts + charges + tip + delivery
+            $total = $subtotal - $discountAmount - $loyaltyDiscountAmount - $stampDiscountAmount + $chargesAmount + $tipAmount + $deliveryFee;
+        } else {
+            // Tax-exclusive (item or order): total = subtotal - discounts + tax + charges + tip + delivery
+            $total = $subtotal - $discountAmount - $loyaltyDiscountAmount - $stampDiscountAmount + $taxAmount + $chargesAmount + $tipAmount + $deliveryFee;
+        }
 
         // Round to 2 decimals to avoid floating point precision issues
         $total = round($total, 2);

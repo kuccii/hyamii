@@ -414,7 +414,9 @@ class Pos extends Component
             $this->orderType = $order->order_type;
             $this->deliveryDateTime = $order->pickup_date;
             $this->initializePickupDateTime();
-            $this->taxMode = $order->tax_mode ?? $this->taxMode;
+            // Always use restaurant's current tax_mode (not order's stored value) to ensure consistency
+            // if restaurant settings changed after order was created
+            $this->taxMode = $this->restaurant->tax_mode ?? 'order';
             $this->selectedDeliveryApp = $order->delivery_app_id;
 
             // Set orderTypeSlug before setupOrderItems to ensure charges are calculated correctly
@@ -2322,8 +2324,11 @@ class Pos extends Component
         $taxBase = $includeChargesInTaxBase ? ($discountedBase + $serviceTotal) : $discountedBase;
         $taxBase = max(0, (float)$taxBase);
 
+        // Use current restaurant tax_mode (not order's stored value) for recalculation
+        $currentTaxMode = $this->taxMode;
+
         $taxAmount = 0.0;
-        if (($order->tax_mode ?? $this->taxMode) === 'order') {
+        if ($currentTaxMode === 'order') {
             $taxesToUse = $order->taxes && $order->taxes->count() > 0
                 ? $order->taxes->map(fn($orderTax) => $orderTax->tax)->filter()
                 : Tax::all();
@@ -2337,7 +2342,7 @@ class Pos extends Component
         }
 
         $total = $discountedBase + $serviceTotal;
-        if (($order->tax_mode ?? $this->taxMode) === 'order') {
+        if ($currentTaxMode === 'order') {
             $total += $taxAmount;
         } else {
             $isInclusive = $this->restaurant->tax_inclusive ?? false;
@@ -2355,7 +2360,7 @@ class Pos extends Component
             'discount_amount' => round($discountAmount, 2),
             'total_tax_amount' => round($taxAmount, 2),
             'tax_base' => round($taxBase, 2),
-            'tax_mode' => $order->tax_mode ?? $this->taxMode,
+            'tax_mode' => $this->taxMode,
             'loyalty_points_redeemed' => (int)($order->loyalty_points_redeemed ?? 0),
             'loyalty_discount_amount' => (float)($order->loyalty_discount_amount ?? 0),
             'stamp_discount_amount' => (float)($order->stamp_discount_amount ?? 0),

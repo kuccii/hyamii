@@ -1850,7 +1850,9 @@ class PosAjaxController extends Controller
 
                         // Taxes
                         $taxAmount = 0.0;
-                        if (($order->tax_mode ?? $taxMode) === 'order') {
+                        // Use restaurant's current tax_mode (not order's stored value) for consistency
+                        $currentTaxMode = $this->restaurant->tax_mode ?? 'order';
+                        if ($currentTaxMode === 'order') {
                             // For order-level tax mode, recompute tax for the current tax base.
                             // If order has attached taxes, use those mappings; otherwise use incoming/all taxes.
                             $existingOrderTaxes = $order->taxes && $order->taxes->count() > 0;
@@ -1904,7 +1906,7 @@ class PosAjaxController extends Controller
                             'discount_amount' => round($discountAmount, 2),
                             'total_tax_amount' => round($taxAmount, 2),
                             'tax_base' => round($taxBase, 2),
-                            'tax_mode' => $order->tax_mode ?? $taxMode,
+                            'tax_mode' => $currentTaxMode,
                             'loyalty_points_redeemed' => (int)($order->loyalty_points_redeemed ?? 0),
                             'loyalty_discount_amount' => round($loyaltyDiscount, 2),
                         ]);
@@ -1942,7 +1944,9 @@ class PosAjaxController extends Controller
                         $taxBase = max(0.0, (float)$taxBase);
 
                         $taxAmount = 0.0;
-                        if (($order->tax_mode ?? $taxMode) === 'order') {
+                        // Use restaurant's current tax_mode (not order's stored value) for consistency
+                        $currentTaxMode = $this->restaurant->tax_mode ?? 'order';
+                        if ($currentTaxMode === 'order') {
                             // Mirror Livewire Pos::recalculateTotalsForKotOrderWithoutModule:
                             // prefer taxes already attached to this order; otherwise, use all taxes.
                             $taxesToUse = $order->taxes && $order->taxes->count() > 0
@@ -1959,7 +1963,7 @@ class PosAjaxController extends Controller
                         }
 
                         $total = $discountedBase + $serviceTotal;
-                        if (($order->tax_mode ?? $taxMode) === 'order') {
+                        if ($currentTaxMode === 'order') {
                             $total += $taxAmount;
                         } else {
                             $isInclusive = $this->restaurant->tax_inclusive ?? false;
@@ -1977,7 +1981,7 @@ class PosAjaxController extends Controller
                             'discount_amount' => round($discountAmount, 2),
                             'total_tax_amount' => round($taxAmount, 2),
                             'tax_base' => round($taxBase, 2),
-                            'tax_mode' => $order->tax_mode ?? $taxMode,
+                            'tax_mode' => $currentTaxMode,
                             'loyalty_points_redeemed' => (int)($order->loyalty_points_redeemed ?? 0),
                             'loyalty_discount_amount' => round($loyaltyDiscount, 2),
                         ]);
@@ -2510,7 +2514,7 @@ class PosAjaxController extends Controller
                     'loyalty_discount_amount' => round((float)($order->loyalty_discount_amount ?? 0), 2),
                     'total_tax_amount' => (float)($order->total_tax_amount ?? 0),
                     'tax_base' => (float)($order->tax_base ?? 0),
-                    'tax_mode' => $order->tax_mode ?? $taxMode,
+                    'tax_mode' => $this->restaurant->tax_mode ?? 'order',
                     'tip_amount' => (float)($order->tip_amount ?? $tipAmount),
                     'delivery_fee' => (float)($order->delivery_fee ?? (($orderTypeSlug === 'delivery') ? $deliveryFee : 0)),
                 ];
@@ -4304,7 +4308,8 @@ class PosAjaxController extends Controller
         // Use current restaurant instance for tax settings.
         $restaurant = $this->restaurant;
 
-        $taxMode = $order->tax_mode ?? $restaurant->tax_mode ?? 'order';
+        // Use current restaurant tax settings (not order's stored value) for consistency
+        $taxMode = $restaurant->tax_mode ?? $order->tax_mode ?? 'order';
         $isInclusive = $restaurant->tax_inclusive ?? false;
         $taxes = Tax::all();
 

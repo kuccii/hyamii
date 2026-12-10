@@ -2516,7 +2516,7 @@ class PosApiController extends Controller
             'extra_charges' => $order->charges,
             'delivery_fee' => $order->delivery_fee ?? 0,
             'tip_amount' => $order->tip_amount ?? 0,
-            'tax_mode' => $order->tax_mode ?? 'order',
+            'tax_mode' => restaurant()->tax_mode ?? ($order->tax_mode ?? 'order'),
         ]);
 
         // Step 4: Update order (matching Livewire)
