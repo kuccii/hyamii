@@ -3217,7 +3217,7 @@ class PosAjaxController extends Controller
         $orderTypeId = $request->input('order_type_id');
         $deliveryAppId = $request->input('delivery_app_id');
 
-        $menuItem = MenuItem::with(['prices', 'variations.prices', 'modifierGroups.options.prices'])->find($menuItemId);
+        $menuItem = MenuItem::with(['prices', 'variations.prices', 'modifierGroups.options.prices', 'taxes'])->find($menuItemId);
 
         if (!$menuItem) {
             return response()->json(['success' => false, 'message' => 'Menu item not found'], 404);

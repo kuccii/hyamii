@@ -5460,6 +5460,16 @@ window.addItemToCart = function(menuItem) {
         menuItem.name = menuItem.item_name;
     }
 
+    // Hard fallback for item-wise tax mode: always pick backend-indexed taxes by menu id.
+    if (
+        (window.posConfig?.taxMode || 'order') === 'item'
+        && (!Array.isArray(menuItem.taxes) || menuItem.taxes.length === 0)
+        && window.menuItemTaxesIndex
+        && Array.isArray(window.menuItemTaxesIndex[menuItem.id])
+    ) {
+        menuItem.taxes = window.menuItemTaxesIndex[menuItem.id];
+    }
+
     // Generate a unique key for this cart item
     const itemKey = 'item_' + menuItem.id + '_' + Date.now();
 
