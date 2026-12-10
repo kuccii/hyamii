@@ -28,6 +28,23 @@ class RoleSeeder extends Seeder
             
         $adminRole->syncPermissions($allPermissions);
         $branchHeadRole->syncPermissions($allPermissions);
+
+        // Assign waiter permissions: can create/view/update orders and customers
+        $waiterPermissions = Permission::whereIn('name', [
+            'Create Order',
+            'Show Order',
+            'Update Order',
+            'Create Customer',
+            'Show Customer',
+            'Add Discount on POS',
+        ])->get();
+        $waiterRole->syncPermissions($waiterPermissions);
+
+        // Assign chef permissions: can manage KOT
+        $chefPermissions = Permission::whereIn('name', [
+            'Manage KOT',
+        ])->get();
+        $chefRole->syncPermissions($chefPermissions);
         // Restaurant-specific roles will be created when restaurants are created
     }
 }
