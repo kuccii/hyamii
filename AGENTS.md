@@ -1,5 +1,5 @@
 ## Objective
-- Build Hyamii business/document library (done) and maintain the Laravel `custom_home` marketing site (home/features/pricing/about/contact) — fix presentation bugs and the "took too long to respond on some networks" issue.
+- Build Hyamii business/document library (done), maintain the Laravel `custom_home` marketing site, and fix POS/receipt presentation bugs (tax-inclusive subtotal display — done).
 
 ## Important Details
 - Brand: Deep Teal `#002522`, Soft Amaranth `#a33b38`. Fonts Manrope (body) + Hanken Grotesk (headings).
@@ -20,6 +20,8 @@
 - **Fixed "took too long on some networks" — two root causes:**
   1. **Google Fonts render-blocking** `<link>` to `fonts.googleapis.com`/`fonts.gstatic.com` (layout.blade.php:13-15) hung for users on networks that block/slow Google. **Fix:** self-hosted Manrope + Hanken Grotesk in `public/vendor/custom-home/fonts/` (font_0..9.woff2 + `hyamii-fonts.css`, local `@font-face`); layout now loads the local stylesheet via `asset('vendor/custom-home/fonts/hyamii-fonts.css')`. Committed/pushed.
   2. **nginx was DOWN** (`systemctl is-active nginx` = failed) → Cloudflare origin fetches failed on cache misses. **Fix:** `systemctl start nginx` + `systemctl enable nginx` (survives reboots). Config valid; now listening on :80/:443; origin responds 200 in ~0.05s. Public latency dropped from 21s/timeouts to 1.3–5.6s.
+- **POS tax-inclusive subtotal display (commit `aee5ef9`):** for tax-inclusive restaurants (DELICATO id=9, tax_mode=item, tax_inclusive=1) the Sub Total showed the NET amount so VAT looked "added on". **Fix (display-only):** subtotal now shows gross (`net sub_total + total_tax_amount`, e.g. FRw13,000.00) with an "(Inclusive Tax)" hint via `modules.settings.taxInclusive`; internal net convention, discount math, DB and payloads unchanged. Touched: `pos/pos.blade.php` (`posState.displaySubTotal` in init/resets/`calculateTotal`/`updateTotalsDisplay` + `updateOrderDetailTotalsFromResponse`), `pos/order_items`/`kot_items`/`order_detail` (gross render + hint), `order/print`/`print-pdf`/`print-split` (gross + hint). Verified on VPS: all 7 templates compile in the booted app; real receipt render of order #66 shows `Sub Total: (Inclusive Tax) FRw13,000.00` / `VAT (18%) FRw1,983.05`. Committed/pushed/deployed.
+- **Deferred (known follow-up):** the customer-facing display screen (`livewire/customer-display.blade.php` + `app/Livewire/Pos/Pos.php` ~L2672/2706 producers + `PosAjaxController`/`app/Livewire/CustomerDisplay.php` consumer) still shows net subtotal. Its item-mode tax row uses order-level math (percent × discountedTotal), so a gross fix must add a `display_sub_total` key through both producers + consumer + view — not user-reported, not yet built.
 
 ### Active
 - (none) — "took too long" diagnosed and resolved; testimonial, fonts, and nginx all fixed.
@@ -38,3 +40,14 @@
 - `public/vendor/custom-home/js/slider-init.js` (testimonial init)
 - `app/Http/Controllers/HomeController.php` (`landingShared()` includes `lh`)
 - VPS: `/etc/nginx/sites-enabled/hyamii` (web server; was down, now running)
+- `resources/views/pos/pos.blade.php` (+`order_items`/`kot_items`/`order_detail`) — `displaySubTotal` gross-subtotal logic
+- `resources/views/order/{print,print-pdf,print-split}.blade.php` — gross subtotal + "(Inclusive Tax)" hint
+- `app/Livewire/Pos/Pos.php` / `app/Livewire/CustomerDisplay.php` / `resources/views/livewire/customer-display.blade.php` — deferred customer-display gross fix
+
+## Environment Notes (POS work)
+- Local `php artisan` times out (>180s even `view:clear`) — never rely on it locally; validate Blade via standalone `BladeCompiler` (stub View Factory for `<x-*>` tags) + `token_get_all(TOKEN_PARSE)`.
+- VPS `php artisan view:cache` always aborts on pre-existing `[whatsapp::layouts.master]` module-component error — use the per-template compile script instead (`/tmp/compile_check.php` pattern: boot app, `$app['blade.compiler']`, `token_get_all`).
+- `restaurant()` helper needs auth: CLI verification scripts must `auth()->login(User::where('restaurant_id', N)->first())` first.
+- PowerShell `>` redirection writes UTF-16 — use `cmd /c "..."` for byte-faithful file exports.
+- `modules.settings.taxInclusive` = "Inclusive Tax" (the app's established wording; `modules.menu.taxInclusive` = "Tax Inclusive").
+- DELICATO test data: restaurant_id=9, tax_mode=item, tax_inclusive=1; order #66: sub_total=11,016.95 (net), total_tax_amount=1,983.05, total=13,000.
