@@ -360,6 +360,9 @@
                 <div class="flex justify-between text-sm text-gray-500 dark:text-neutral-400">
                     <div class="flex items-center gap-2">
                         <span>@lang('modules.order.subTotal')</span>
+                        @if (restaurant()->tax_inclusive)
+                            <span class="text-[10px] text-gray-400">(@lang('modules.settings.taxInclusive'))</span>
+                        @endif
                         @php
                             $stampDiscountAmount = (float)($orderDetail->stamp_discount_amount ?? 0);
                             $hasFreeStampItems = $orderDetail->items()->where('is_free_item_from_stamp', true)->exists();
@@ -376,7 +379,14 @@
                         @endif
                     </div>
                     <div id="order-detail-subtotal">
-                        {{ currency_format($orderDetail->sub_total, restaurant()->currency_id) }}
+                        @php
+                            // For tax-inclusive restaurants, display the gross subtotal
+                            // (net + embedded tax) so the tax row reads as included, not added on.
+                            $orderDisplaySubTotal = (restaurant()->tax_inclusive ?? 0)
+                                ? $orderDetail->sub_total + ($orderDetail->total_tax_amount ?? 0)
+                                : $orderDetail->sub_total;
+                        @endphp
+                        {{ currency_format($orderDisplaySubTotal, restaurant()->currency_id) }}
                     </div>
                 </div>
 

@@ -501,6 +501,8 @@ window.posState = {
     itemNotes: @json($itemNotes ?? []),
     modifierOptions: @json($modifierOptions ?? []),
     subTotal: {{ $subTotal ?? 0 }},
+    // For tax-inclusive restaurants the displayed subtotal is the gross amount (matches item lines and total)
+    displaySubTotal: {{ ($restaurant->tax_inclusive ?? 0) ? ($total ?? 0) : ($subTotal ?? 0) }},
     total: {{ $total ?? 0 }},
     discountType: '{{ $discountType ?? "" }}',
     discountValue: {{ $discountValue ?? 0 }},
@@ -892,6 +894,7 @@ window.menuItemTaxesIndex = Object.assign(
             // Prevent stale order-level totals/taxes from being shown when item list is empty.
             if (!hasCartItems && isFreshKotEntry) {
                 window.posState.subTotal = 0;
+                window.posState.displaySubTotal = 0;
                 window.posState.total = 0;
                 window.posState.totalTaxAmount = 0;
                 window.posState.taxBase = 0;
@@ -3100,7 +3103,19 @@ window.updateOrderDetailTotalsFromResponse = function(order, discountInfo) {
     var taxEl = document.getElementById('order-detail-total-tax') || document.getElementById('total-tax-display');
     var totalEl = document.getElementById('order-detail-total') || document.getElementById('total-display');
 
-    if (subEl && order.sub_total_formatted !== undefined) subEl.textContent = order.sub_total_formatted;
+    if (subEl) {
+        // For tax-inclusive restaurants, show the gross subtotal (net + embedded tax)
+        // so the tax row reads as included, matching calculateTotal()'s displaySubTotal.
+        var responseIsInclusive = !!(window.posConfig && window.posConfig.taxInclusive);
+        if (responseIsInclusive && order.sub_total !== undefined) {
+            var grossSubTotal = (parseFloat(order.sub_total) || 0) + (parseFloat(order.total_tax_amount) || 0);
+            subEl.textContent = (typeof window.formatCurrency === 'function')
+                ? window.formatCurrency(grossSubTotal)
+                : order.sub_total_formatted;
+        } else if (order.sub_total_formatted !== undefined) {
+            subEl.textContent = order.sub_total_formatted;
+        }
+    }
 
     var resolvedDiscountType = null;
     var resolvedDiscountValue = null;
@@ -3148,6 +3163,10 @@ window.updateOrderDetailTotalsFromResponse = function(order, discountInfo) {
         window.posState.discountAmount = parseFloat(order.discount_amount) || 0;
         window.posState.totalTaxAmount = parseFloat(order.total_tax_amount) || 0;
         window.posState.total = parseFloat(order.total) || 0;
+        // Keep display subtotal consistent with calculateTotal() (gross when tax-inclusive).
+        window.posState.displaySubTotal = ((window.posConfig && window.posConfig.taxInclusive) || false)
+            ? (window.posState.subTotal + window.posState.totalTaxAmount)
+            : window.posState.subTotal;
         if (order.tax_base !== undefined) {
             window.posState.taxBase = parseFloat(order.tax_base) || 0;
         }
@@ -3775,6 +3794,7 @@ window.calculateTotal = function() {
     if (!window.posState.orderItemList || Object.keys(window.posState.orderItemList).length === 0) {
         window.posState.total = 0;
         window.posState.subTotal = 0;
+        window.posState.displaySubTotal = 0;
         window.posState.totalTaxAmount = 0;
         window.posState.orderItemTaxDetails = {};
         window.posState.totalsPreCalculated = false;
@@ -3912,6 +3932,11 @@ window.calculateTotal = function() {
 
     window.posState.subTotal = subTotal;
     window.posState.orderItemTaxDetails = orderItemTaxDetails;
+    
+    // For inclusive tax mode, displaySubTotal equals total (gross amount, VAT is already included)
+    // This fixes the UX where VAT appeared to be "added on" for inclusive tax orders
+    window.posState.displaySubTotal = isInclusive ? total : subTotal;
+    
     let discountedTotal = total;
 
     // Apply discounts
@@ -4199,8 +4224,8 @@ window.updateTotalsDisplay = function() {
     const $discountBtn = $('#discount-button-container');
     $discountBtn.toggle(itemCount > 0);
 
-    // Update subtotal
-    $('#subtotal-display').text(window.formatCurrency(window.posState.subTotal || 0));
+    // Update subtotal (use displaySubTotal for inclusive tax to show gross amount)
+    $('#subtotal-display').text(window.formatCurrency(window.posState.displaySubTotal || window.posState.subTotal || 0));
 
     // Update subtotal stamp badge (tt parity style)
     const stampLabel = @json(__('app.stampDiscount'));

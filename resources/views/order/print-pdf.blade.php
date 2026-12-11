@@ -345,8 +345,8 @@
             <div class="summary-row">
                 <table>
                     <tr>
-                        <td>@lang('modules.order.subTotal'):</td>
-                        <td>{{ currency_format($order->sub_total, restaurant()->currency_id, false, true) }}</td>
+                        <td>@lang('modules.order.subTotal'):@if(restaurant()->tax_inclusive) (@lang('modules.settings.taxInclusive'))@endif</td>
+                        <td>{{ currency_format(restaurant()->tax_inclusive ? ($order->sub_total + ($order->total_tax_amount ?? 0)) : $order->sub_total, restaurant()->currency_id, false, true) }}</td>
                     </tr>
                 </table>
             </div>

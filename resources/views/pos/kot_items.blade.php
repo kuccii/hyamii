@@ -650,6 +650,9 @@
             <div class="flex justify-between text-gray-500 text-xs dark:text-neutral-400">
                 <div class="flex items-center gap-2">
                     <span>@lang('modules.order.subTotal')</span>
+                    @if (restaurant()->tax_inclusive)
+                        <span class="text-[10px] text-gray-400">(@lang('modules.settings.taxInclusive'))</span>
+                    @endif
                     @php
                         // Get stamp discount amount from component property or order detail
                         $displayStampDiscountAmount = (float)($stampDiscountAmount ?? 0);
@@ -707,7 +710,14 @@
                     </span>
                 </div>
                 <div id="subtotal-display">
-                    {{ currency_format($subTotal, $restaurant->currency_id) }}
+                    @php
+                        // For tax-inclusive restaurants, display the gross subtotal
+                        // (net + embedded tax) so it matches the item lines; VAT is already included.
+                        $displaySubTotalValue = (restaurant()->tax_inclusive ?? 0)
+                            ? $subTotal + ($totalTaxAmount ?? 0)
+                            : $subTotal;
+                    @endphp
+                    {{ currency_format($displaySubTotalValue, $restaurant->currency_id) }}
                 </div>
             </div>
 
