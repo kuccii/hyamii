@@ -521,3 +521,12 @@ Route::post('deploy-webhook/{secret}', function ($secret) {
 
     return response()->json(['status' => $resultCode === 0 ? 'ok' : 'fail', 'output' => $output]);
 });
+
+// One-time download route for DELICATO inventory template
+Route::get('/inventory-template/delicato', function () {
+    $path = storage_path('app/inventory_templates/DELICATO_Inventory_Template.xlsx');
+    if (file_exists($path)) {
+        return response()->download($path);
+    }
+    abort(404, 'Template not found');
+})->name('inventory.template.delicato');
