@@ -30,6 +30,8 @@ class GenerateDelicatoInventoryTemplate extends Command
         'Bottle', 'Box', 'Can', 'Dozen', 'Package',
     ];
 
+    private array $headerStyle;
+
     private array $categoryIds = [
         1 => 'Meat & Poultry', 2 => 'Seafood', 3 => 'Dairy & Eggs',
         4 => 'Fresh Produce', 5 => 'Herbs & Spices', 6 => 'Dry Goods',
@@ -37,13 +39,6 @@ class GenerateDelicatoInventoryTemplate extends Command
         10 => 'Baking Supplies', 11 => 'Oils & Vinegars', 12 => 'Frozen Foods',
         13 => 'Cleaning Supplies', 14 => 'Kitchen Equipment', 15 => 'Disposables',
     ];
-
-    private array $unitIds = [
-        1 => 'Piece', 2 => 'Gram', 3 => 'Kilogram', 4 => 'Liter', 5 => 'Milliliter',
-        6 => 'Bottle', 7 => 'Box', 8 => 'Can', 9 => 'Dozen', 10 => 'Package',
-    ];
-
-    private array $headerStyle;
 
     public function handle(): int
     {
@@ -67,19 +62,29 @@ class GenerateDelicatoInventoryTemplate extends Command
 
         $spreadsheet = new Spreadsheet();
 
-        // Create a sheet for each category that has items
-        foreach ($this->categories as $category) {
-            $items = $ingredientsWithCat[$category] ?? [];
-            if (empty($items)) continue;
-            $sheet = $spreadsheet->createSheet();
-            $sheet->setTitle($category);
-            $this->buildCategorySheet($sheet, $items);
-        }
+        // Set default font for all sheets
+        $spreadsheet->getDefaultFont()->setName('Manrope');
+        $spreadsheet->getDefaultFont()->setSize(11);
+
+        // Create Items sheet (first sheet)
+        $itemsSheet = $spreadsheet->getActiveSheet();
+        $itemsSheet->setTitle('Items');
+        $this->buildItemsSheet($itemsSheet, $ingredientsWithCat);
+
+        // Create Stock Count sheet
+        $stockCountSheet = $spreadsheet->createSheet();
+        $stockCountSheet->setTitle('Stock Count');
+        $this->buildStockCountSheet($stockCountSheet);
+
+        // Create Purchases sheet
+        $purchasesSheet = $spreadsheet->createSheet();
+        $purchasesSheet->setTitle('Purchases');
+        $this->buildPurchasesSheet($purchasesSheet);
 
         // Create Summary sheet
         $summarySheet = $spreadsheet->createSheet();
         $summarySheet->setTitle('Summary');
-        $this->buildSummarySheet($summarySheet, $ingredientsWithCat);
+        $this->buildSummarySheet($summarySheet);
 
         $outputPath = $this->option('output')
             ?: storage_path('app/inventory_templates/DELICATO_Inventory_Template.xlsx');
@@ -94,26 +99,29 @@ class GenerateDelicatoInventoryTemplate extends Command
         return self::SUCCESS;
     }
 
-    private function buildCategorySheet($sheet, array $items): void
+    private function buildItemsSheet($sheet, array $ingredientsWithCat): void
     {
-        $sheet->setTitle(substr($sheet->getTitle(), 0, 31); // Excel sheet name limit
-
         $headers = ['Item ID', 'Name', 'Category', 'Unit', 'Unit Purchase Price',
             'Threshold Qty', 'Reorder Qty', 'Stock Qty', 'Preferred Supplier', 'Description'];
         $sheet->fromArray($headers, 'A1');
         $sheet->getStyle('A1:J1')->applyFromArray($this->headerStyle);
         $sheet->freezePane('A2');
+        $sheet->getColumnDimension('A')->setAutoSize(true);
 
         $row = 2;
-        foreach ($items as $name) {
-            $sheet->setCellValue('B' . $row, $name);
-            $sheet->setCellValue('C' . $row, $sheet->getParent()->getActiveSheet()->getTitle());
-            $sheet->setCellValue('F' . $row, 5);
-            $sheet->setCellValue('G' . $row, 10);
-            $row++;
+        foreach ($ingredientsWithCat as $category => $items) {
+            foreach ($items as $name) {
+                $sheet->setCellValue('B' . $row, $name);
+                $sheet->setCellValue('C' . $row, $category);
+                $sheet->setCellValue('F' . $row, 5); // Default threshold
+                $sheet->setCellValue('G' . $row, 10); // Default reorder qty
+                $row++;
+            }
         }
+
         $lastFilled = $row - 1;
 
+        // Apply zebra striping
         for ($r = 2; $r <= $lastFilled; $r++) {
             if ($r % 2 === 0) {
                 $sheet->getStyle('A' . $r . ':J' . $r)->applyFromArray([
@@ -122,26 +130,65 @@ class GenerateDelicatoInventoryTemplate extends Command
             }
         }
 
+        // Category dropdown
         $cat = new DataValidation();
         $cat->setType(DataValidation::TYPE_LIST);
         $cat->setFormula1('"' . implode(',', $this->categories) . '"');
-        $cat->setShowDropDown(true);
+        $cat->setShowDropDown(false);
         $sheet->setDataValidation('C2:C' . self::MAX_ROWS, $cat);
 
+        // Unit dropdown
         $unit = new DataValidation();
         $unit->setType(DataValidation::TYPE_LIST);
         $unit->setFormula1('"' . implode(',', $this->units) . '"');
-        $unit->setShowDropDown(true);
+        $unit->setShowDropDown(false);
         $sheet->setDataValidation('D2:D' . self::MAX_ROWS, $unit);
 
+        // Number format for price columns
         $sheet->getStyle('E2:E' . self::MAX_ROWS)->getNumberFormat()->setFormatCode('#,##0.00');
 
+        // Auto-size columns
         foreach (range('A', 'J') as $col) {
             $sheet->getColumnDimension($col)->setAutoSize(true);
         }
     }
 
-    private function buildSummarySheet($sheet, array $ingredientsByCat): void
+    private function buildStockCountSheet($sheet): void
+    {
+        $headers = ['Date', 'Item Name', 'Location', 'Counted Qty', 'Unit', 'Notes'];
+        $sheet->fromArray($headers, 'A1');
+        $sheet->getStyle('A1:F1')->applyFromArray($this->headerStyle);
+        $sheet->freezePane('A2');
+
+        // Date format
+        $sheet->getStyle('A2:A' . self::MAX_ROWS)->getNumberFormat()->setFormatCode('yyyy-mm-dd');
+
+        // Auto-size columns
+        foreach (range('A', 'F') as $col) {
+            $sheet->getColumnDimension($col)->setAutoSize(true);
+        }
+    }
+
+    private function buildPurchasesSheet($sheet): void
+    {
+        $headers = ['Date', 'Supplier', 'Item Name', 'Qty Received', 'Unit Cost', 'Invoice #', 'Expected Stock After Receipt'];
+        $sheet->fromArray($headers, 'A1');
+        $sheet->getStyle('A1:G1')->applyFromArray($this->headerStyle);
+        $sheet->freezePane('A2');
+
+        // Date format
+        $sheet->getStyle('A2:A' . self::MAX_ROWS)->getNumberFormat()->setFormatCode('yyyy-mm-dd');
+
+        // Number formats
+        $sheet->getStyle('E2:E' . self::MAX_ROWS)->getNumberFormat()->setFormatCode('#,##0.00');
+
+        // Auto-size columns
+        foreach (range('A', 'G') as $col) {
+            $sheet->getColumnDimension($col)->setAutoSize(true);
+        }
+    }
+
+    private function buildSummarySheet($sheet): void
     {
         $headers = ['Category', 'Item Count'];
         $sheet->fromArray($headers, 'A1');
@@ -150,16 +197,15 @@ class GenerateDelicatoInventoryTemplate extends Command
 
         $row = 2;
         foreach ($this->categories as $cat) {
-            $count = count($ingredientsByCat[$cat] ?? []);
             $sheet->setCellValue('A' . $row, $cat);
-            $sheet->setCellValue('B' . $row, $count);
             $row++;
         }
 
         $sheet->setCellValue('A' . $row, 'TOTAL');
-        $sheet->setCellValue('B' . $row, '=SUM(B2:B' . ($row - 1) . ')');
+        $sheet->setCellValue('B' . $row, '=COUNTA(A2:A' . ($row - 1) . ')');
         $sheet->getStyle('B' . $row)->getNumberFormat()->setFormatCode('#,##0');
 
+        // Auto-size columns
         foreach (range('A', 'B') as $col) {
             $sheet->getColumnDimension($col)->setAutoSize(true);
         }
@@ -167,7 +213,6 @@ class GenerateDelicatoInventoryTemplate extends Command
 
     private function getDelicatoIngredientsWithCategory(): array
     {
-        // Get items with category IDs
         $rows = \DB::table('menu_items as mi')
             ->join('menus as m', 'mi.menu_id', '=', 'm.id')
             ->join('branches as b', 'm.branch_id', '=', 'b.id')
