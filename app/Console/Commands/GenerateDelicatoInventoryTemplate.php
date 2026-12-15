@@ -76,8 +76,9 @@ class GenerateDelicatoInventoryTemplate extends Command
         $spreadsheet = new Spreadsheet();
 
         // Set default font for all sheets
-        $spreadsheet->getDefaultFont()->setName('Manrope');
-        $spreadsheet->getDefaultFont()->setSize(11);
+        // Set default font for all sheets (optional - works in newer PhpSpreadsheet versions)
+        // $spreadsheet->getDefaultFont()->setName('Manrope');
+        // $spreadsheet->getDefaultFont()->setSize(11);
 
         // Create Items sheet (first sheet)
         $itemsSheet = $spreadsheet->getActiveSheet();
