@@ -16,37 +16,50 @@ class GenerateDelicatoInventoryTemplate extends Command
     protected $description = 'Generate the DELICATO Excel inventory template with categories as sheets.';
 
     private const DELICATO_RESTAURANT_ID = 9;
+    private const DELICATO_BRANCH_ID = 9;
     private const MAX_ROWS = 1000;
 
-    private array $categories = [
-        'Meat & Poultry', 'Seafood', 'Dairy & Eggs', 'Fresh Produce',
-        'Herbs & Spices', 'Dry Goods', 'Canned Goods', 'Beverages',
-        'Condiments & Sauces', 'Baking Supplies', 'Oils & Vinegars',
-        'Frozen Foods', 'Cleaning Supplies', 'Kitchen Equipment', 'Disposables',
-    ];
-
-    private array $units = [
-        'Piece', 'Gram', 'Kilogram', 'Liter', 'Milliliter',
-        'Bottle', 'Box', 'Can', 'Dozen', 'Package',
-    ];
+    private array $categories = []; // Loaded from DB
+    private array $units = []; // Loaded from DB
+    private array $categoryNameToId = []; // For dropdown values
 
     private array $headerStyle;
 
-    private array $categoryIds = [
-        1 => 'Meat & Poultry', 2 => 'Seafood', 3 => 'Dairy & Eggs',
-        4 => 'Fresh Produce', 5 => 'Herbs & Spices', 6 => 'Dry Goods',
-        7 => 'Canned Goods', 8 => 'Beverages', 9 => 'Condiments & Sauces',
-        10 => 'Baking Supplies', 11 => 'Oils & Vinegars', 12 => 'Frozen Foods',
-        13 => 'Cleaning Supplies', 14 => 'Kitchen Equipment', 15 => 'Disposables',
+    // Keyword mapping for categorizing ingredients
+    private array $categoryKeywords = [
+        'Meat & Poultry' => ['beef', 'pork', 'chicken', 'bacon', 'sausage', 'ham', 'meat', 'poultry', 'fish', 'fish fillet', 'meatballs', 'steak', 'patty', 'chops', 'ribs', 'liver', 'tuna', 'seafood'],
+        'Dairy & Eggs' => ['egg', 'milk', 'cheese', 'cream', 'butter', 'yogurt', 'dairy', 'cheddar', 'cream cheese', 'ice cream', 'ghee'],
+        'Fresh Produce' => ['tomato', 'onion', 'potato', 'carrot', 'cabbage', 'lettuce', 'spinach', 'avocado', 'fruit', 'mango', 'pineapple', 'banana', 'apple', 'lettuce', 'greens', 'vegetable', 'herb', 'ginger', 'seasonal fruits', 'mixed vegetables', 'cassava', 'avocado'],
+        'Herbs & Spices' => ['spice', 'spices', 'herb', 'ginger', 'garlic', 'curry', 'thai spices', 'punjabi spices', 'caribbean spices'],
+        'Dry Goods' => ['rice', 'noodle', 'pasta', 'spaghetti', 'macaroni', 'lentils', 'flour', 'sugar', 'salt', 'oil', 'cereal', 'quinoa', 'semolina', 'bread crumb', 'cornstarch', 'maize flour', 'ugali', 'wheat', 'noodles'],
+        'Canned Goods' => ['canned', 'pickle', 'jam', 'syrup', 'condiment', 'sauce'],
+        'Beverages' => ['tea', 'coffee', 'espresso', 'milk', 'soda', 'juice', 'beverage', 'drink', 'champagne', 'wine', 'spirit', 'whisky', 'vodka', 'gin', 'rum', 'tequila', 'chocolate'],
+        'Condiments & Sauces' => ['sauce', 'glaze', 'marinade', 'ketchup', 'mayonnaise', 'mustard', 'BBQ', 'barbecue', 'soy sauce', 'vinegar'],
+        'Baking Supplies' => ['flour', 'sugar', 'yeast', 'baking', 'cake', 'cookie', 'pastry', 'bread', 'biscuit', 'wheat', 'cocoa', 'chocolate', 'icing', 'butter', 'shortening', 'oil', 'ice cream'],
+        'Oils & Vinegars' => ['oil', 'olive oil', 'vegetable oil', 'vinegar', 'citrus', 'fruit juice'],
+        'Frozen Foods' => ['frozen', 'ice cream', 'ice', 'frozen'],
+        'Cleaning Supplies' => ['soap', 'cleaner', 'detergent', 'cleaning', 'dish soap', 'paper towel', 'towel', 'lubricant'],
+        'Kitchen Equipment' => ['knife', 'plate', 'bowl', 'pan', 'pot', 'cutting board', 'spoon', 'fork', 'napkin', 'container', 'jar', 'bottle', 'tin'],
+        'Disposables' => ['napkin', 'towel', 'wrapper', 'bag', 'packing', 'box', 'packaging', 'foil', 'plastic', 'disposable'],
     ];
 
     public function handle(): int
     {
-        $ingredientsWithCat = $this->getDelicatoIngredientsWithCategory();
-        if (empty($ingredientsWithCat)) {
+        // Load categories and units from database
+        $this->loadCategoriesAndUnits();
+
+        $ingredients = $this->getDelicatoIngredients();
+        if (empty($ingredients)) {
             $this->error('No ingredients found for DELICATO (restaurant_id=' . self::DELICATO_RESTAURANT_ID . ').');
             return self::FAILURE;
         }
+
+        // Classify ingredients by keyword matching
+        $ingredientsWithCat = $this->classifyIngredients($ingredients);
+
+        $this->info('Found ' . count($ingredients) . ' unique ingredients');
+        $this->info('Categories: ' . implode(', ', $this->categories));
+        $this->info('Units: ' . implode(', ', $this->units));
 
         $this->headerStyle = [
             'font' => [
@@ -99,6 +112,109 @@ class GenerateDelicatoInventoryTemplate extends Command
         return self::SUCCESS;
     }
 
+    /**
+     * Load categories and units from database for branch 9
+     */
+    private function loadCategoriesAndUnits(): void
+    {
+        // Load inventory item categories from DB
+        $categories = \DB::table('inventory_item_categories')
+            ->where('branch_id', self::DELICATO_BRANCH_ID)
+            ->orderBy('id')
+            ->get();
+
+        foreach ($categories as $cat) {
+            $this->categories[] = $cat->name;
+            $this->categoryNameToId[$cat->name] = $cat->id;
+        }
+
+        // Load units from DB
+        $units = \DB::table('units')
+            ->where('branch_id', self::DELICATO_BRANCH_ID)
+            ->orderBy('id')
+            ->get();
+
+        foreach ($units as $unit) {
+            $this->units[] = $unit->name;
+            $this->unitNameToId[$unit->name] = $unit->id;
+        }
+    }
+
+    /**
+     * Extract distinct ingredients from menu_items for branch 9
+     */
+    private function getDelicatoIngredients(): array
+    {
+        // Get all ingredients from menu_items for branch 9
+        // menu_items has branch_id directly, so we query directly
+        $menuItems = \DB::table('menu_items')
+            ->where('branch_id', self::DELICATO_BRANCH_ID)
+            ->whereNotNull('ingredients')
+            ->where('ingredients', '!=', '')
+            ->pluck('ingredients');
+
+        $ingredients = [];
+        foreach ($menuItems as $ingredientsString) {
+            foreach (explode(',', $ingredientsString) as $part) {
+                $clean = $this->cleanName(trim($part));
+                if ($clean !== '' && !in_array($clean, $ingredients, true)) {
+                    $ingredients[] = $clean;
+                }
+            }
+        }
+
+        return $ingredients;
+    }
+
+    /**
+     * Classify ingredients by keyword matching to categories
+     */
+    private function classifyIngredients(array $ingredients): array
+    {
+        $result = [];
+        foreach ($this->categories as $cat) {
+            $result[$cat] = [];
+        }
+        $result['Uncategorized'] = []; // For items that don't match any category
+
+        foreach ($ingredients as $ingredient) {
+            $lowerIngredient = strtolower($ingredient);
+            $matchedCategory = null;
+
+            foreach ($this->categoryKeywords as $category => $keywords) {
+                foreach ($keywords as $keyword) {
+                    if (strpos($lowerIngredient, $keyword) !== false || strpos($lowerIngredient, $keyword) !== false) {
+                        $matchedCategory = $category;
+                        break 2;
+                    }
+                }
+            }
+
+            if ($matchedCategory === null) {
+                $matchedCategory = 'Uncategorized';
+            }
+
+            if (!isset($result[$matchedCategory])) {
+                $result[$matchedCategory] = [];
+            }
+            if (!in_array($ingredient, $result[$matchedCategory], true)) {
+                $result[$matchedCategory][] = $ingredient;
+            }
+        }
+
+        // Sort ingredients within each category
+        foreach ($result as $cat => &$items) {
+            sort($items, SORT_NATURAL | SORT_FLAG_CASE);
+        }
+
+        // Remove Uncategorized if empty
+        if (empty($result['Uncategorized'])) {
+            unset($result['Uncategorized']);
+        }
+
+        return $result;
+    }
+
     private function buildItemsSheet($sheet, array $ingredientsWithCat): void
     {
         $headers = ['Item ID', 'Name', 'Category', 'Unit', 'Unit Purchase Price',
@@ -130,18 +246,18 @@ class GenerateDelicatoInventoryTemplate extends Command
             }
         }
 
-        // Category dropdown
+        // Category dropdown - use actual category names from DB
         $cat = new DataValidation();
         $cat->setType(DataValidation::TYPE_LIST);
         $cat->setFormula1('"' . implode(',', $this->categories) . '"');
-        $cat->setShowDropDown(false);
+        $cat->setShowDropDown(true);
         $sheet->setDataValidation('C2:C' . self::MAX_ROWS, $cat);
 
-        // Unit dropdown
+        // Unit dropdown - use actual unit names from DB
         $unit = new DataValidation();
         $unit->setType(DataValidation::TYPE_LIST);
         $unit->setFormula1('"' . implode(',', $this->units) . '"');
-        $unit->setShowDropDown(false);
+        $unit->setShowDropDown(true);
         $sheet->setDataValidation('D2:D' . self::MAX_ROWS, $unit);
 
         // Number format for price columns
@@ -211,49 +327,13 @@ class GenerateDelicatoInventoryTemplate extends Command
         }
     }
 
-    private function getDelicatoIngredientsWithCategory(): array
-    {
-        $rows = \DB::table('menu_items as mi')
-            ->join('menus as m', 'mi.menu_id', '=', 'm.id')
-            ->join('branches as b', 'm.branch_id', '=', 'b.id')
-            ->select('mi.ingredients', 'mi.category_id', 'mi.unit_id')
-            ->where('b.restaurant_id', self::DELICATO_RESTAURANT_ID)
-            ->whereNotNull('mi.ingredients')
-            ->where('mi.ingredients', '!=', '')
-            ->get();
-
-        $result = [];
-        foreach ($this->categories as $cat) {
-            $result[$cat] = [];
-        }
-
-        foreach ($rows as $row) {
-            $catName = $this->categoryIds[$row->category_id] ?? 'Other';
-            if (!isset($result[$catName])) {
-                $result[$catName] = [];
-            }
-
-            foreach (explode(',', $row->ingredients) as $part) {
-                $clean = $this->cleanName(trim($part));
-                if ($clean !== '' && !in_array($clean, $result[$catName], true)) {
-                    $result[$catName][] = $clean;
-                }
-            }
-        }
-
-        // Sort ingredients within each category
-        foreach ($result as $cat => &$items) {
-            sort($items, SORT_NATURAL | SORT_FLAG_CASE);
-        }
-
-        return $result;
-    }
-
     private function cleanName(string $name): string
     {
-        $name = preg_replace('/[({][^)\]}*[)}\]]/', '', $name);
+        // Remove content within parentheses/brackets at end
         $name = preg_replace('/\s*\([^)]*$/', '', $name);
-        $name = preg_replace('/[^(]*\)\s*$/', '', $name);
+        // Remove content within brackets
+        $name = preg_replace('/[({][^)\]}*[)}\]]/', '', $name);
+        // Normalize whitespace
         $name = preg_replace('/\s+/', ' ', $name);
         $name = trim(mb_convert_case(trim($name), MB_CASE_TITLE, 'UTF-8'));
         return $name;
