@@ -13,7 +13,7 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 class GenerateDelicatoInventoryTemplate extends Command
 {
     protected $signature = 'inventory:generate-delicato-template {--output= : Output file path}';
-    protected $description = 'Generate the DELICATO (restaurant_id=9) Excel inventory template pre-filled with menu ingredients.';
+    protected $description = 'Generate the DELICATO Excel inventory template with categories as sheets.';
 
     private const DELICATO_RESTAURANT_ID = 9;
     private const MAX_ROWS = 1000;
@@ -30,12 +30,25 @@ class GenerateDelicatoInventoryTemplate extends Command
         'Bottle', 'Box', 'Can', 'Dozen', 'Package',
     ];
 
+    private array $categoryIds = [
+        1 => 'Meat & Poultry', 2 => 'Seafood', 3 => 'Dairy & Eggs',
+        4 => 'Fresh Produce', 5 => 'Herbs & Spices', 6 => 'Dry Goods',
+        7 => 'Canned Goods', 8 => 'Beverages', 9 => 'Condiments & Sauces',
+        10 => 'Baking Supplies', 11 => 'Oils & Vinegars', 12 => 'Frozen Foods',
+        13 => 'Cleaning Supplies', 14 => 'Kitchen Equipment', 15 => 'Disposables',
+    ];
+
+    private array $unitIds = [
+        1 => 'Piece', 2 => 'Gram', 3 => 'Kilogram', 4 => 'Liter', 5 => 'Milliliter',
+        6 => 'Bottle', 7 => 'Box', 8 => 'Can', 9 => 'Dozen', 10 => 'Package',
+    ];
+
     private array $headerStyle;
 
     public function handle(): int
     {
-        $ingredients = $this->getDelicatoIngredients();
-        if (empty($ingredients)) {
+        $ingredientsWithCat = $this->getDelicatoIngredientsWithCategory();
+        if (empty($ingredientsWithCat)) {
             $this->error('No ingredients found for DELICATO (restaurant_id=' . self::DELICATO_RESTAURANT_ID . ').');
             return self::FAILURE;
         }
@@ -54,10 +67,19 @@ class GenerateDelicatoInventoryTemplate extends Command
 
         $spreadsheet = new Spreadsheet();
 
-        $this->buildItemsSheet($spreadsheet, $ingredients);
-        $this->buildStockCountSheet($spreadsheet);
-        $this->buildPurchasesSheet($spreadsheet);
-        $this->buildSummarySheet($spreadsheet);
+        // Create a sheet for each category that has items
+        foreach ($this->categories as $category) {
+            $items = $ingredientsWithCat[$category] ?? [];
+            if (empty($items)) continue;
+            $sheet = $spreadsheet->createSheet();
+            $sheet->setTitle($category);
+            $this->buildCategorySheet($sheet, $items);
+        }
+
+        // Create Summary sheet
+        $summarySheet = $spreadsheet->createSheet();
+        $summarySheet->setTitle('Summary');
+        $this->buildSummarySheet($summarySheet, $ingredientsWithCat);
 
         $outputPath = $this->option('output')
             ?: storage_path('app/inventory_templates/DELICATO_Inventory_Template.xlsx');
@@ -65,16 +87,16 @@ class GenerateDelicatoInventoryTemplate extends Command
 
         (new Xlsx($spreadsheet))->save($outputPath);
 
+        $totalItems = array_sum(array_map('count', $ingredientsWithCat));
         $this->info('Template generated: ' . $outputPath);
-        $this->info('Pre-filled ' . count($ingredients) . ' ingredients from the DELICATO menu.');
+        $this->info('Total items: ' . $totalItems . ' across ' . count($ingredientsWithCat) . ' categories');
 
         return self::SUCCESS;
     }
 
-    private function buildItemsSheet(Spreadsheet $spreadsheet, array $ingredients): void
+    private function buildCategorySheet($sheet, array $items): void
     {
-        $sheet = $spreadsheet->getActiveSheet();
-        $sheet->setTitle('Items');
+        $sheet->setTitle(substr($sheet->getTitle(), 0, 31); // Excel sheet name limit
 
         $headers = ['Item ID', 'Name', 'Category', 'Unit', 'Unit Purchase Price',
             'Threshold Qty', 'Reorder Qty', 'Stock Qty', 'Preferred Supplier', 'Description'];
@@ -83,8 +105,9 @@ class GenerateDelicatoInventoryTemplate extends Command
         $sheet->freezePane('A2');
 
         $row = 2;
-        foreach ($ingredients as $name) {
+        foreach ($items as $name) {
             $sheet->setCellValue('B' . $row, $name);
+            $sheet->setCellValue('C' . $row, $sheet->getParent()->getActiveSheet()->getTitle());
             $sheet->setCellValue('F' . $row, 5);
             $sheet->setCellValue('G' . $row, 10);
             $row++;
@@ -99,14 +122,12 @@ class GenerateDelicatoInventoryTemplate extends Command
             }
         }
 
-        // Category dropdown
         $cat = new DataValidation();
         $cat->setType(DataValidation::TYPE_LIST);
         $cat->setFormula1('"' . implode(',', $this->categories) . '"');
         $cat->setShowDropDown(true);
         $sheet->setDataValidation('C2:C' . self::MAX_ROWS, $cat);
 
-        // Unit dropdown
         $unit = new DataValidation();
         $unit->setType(DataValidation::TYPE_LIST);
         $unit->setFormula1('"' . implode(',', $this->units) . '"');
@@ -120,110 +141,73 @@ class GenerateDelicatoInventoryTemplate extends Command
         }
     }
 
-    private function buildStockCountSheet(Spreadsheet $spreadsheet): void
+    private function buildSummarySheet($sheet, array $ingredientsByCat): void
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('Stock Count');
-
-        $sheet->fromArray(['Date', 'Item Name', 'Location', 'Counted Qty', 'Unit', 'Notes'], null, 'A1');
-        $sheet->getStyle('A1:F1')->applyFromArray($this->headerStyle);
-        $sheet->freezePane('A2');
-
-        $unit = new DataValidation();
-        $unit->setType(DataValidation::TYPE_LIST);
-        $unit->setFormula1('"' . implode(',', $this->units) . '"');
-        $unit->setShowDropDown(true);
-        $sheet->setDataValidation('E2:E' . self::MAX_ROWS, $unit);
-
-        foreach (range('A', 'F') as $col) {
-            $sheet->getColumnDimension($col)->setAutoSize(true);
-        }
-    }
-
-    private function buildPurchasesSheet(Spreadsheet $spreadsheet): void
-    {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('Purchases');
-
-        $sheet->fromArray(['Date', 'Supplier', 'Item Name', 'Qty Received', 'Unit Cost', 'Invoice #', 'Expected Stock After'], null, 'A1');
-        $sheet->getStyle('A1:G1')->applyFromArray($this->headerStyle);
-        $sheet->freezePane('A2');
-
-        $sheet->getStyle('E2:E' . self::MAX_ROWS)->getNumberFormat()->setFormatCode('#,##0.00');
-
-        foreach (range('A', 'G') as $col) {
-            $sheet->getColumnDimension($col)->setAutoSize(true);
-        }
-    }
-
-    private function buildSummarySheet(Spreadsheet $spreadsheet): void
-    {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('Summary');
-
-        $sheet->fromArray(['Metric', 'Value'], null, 'A1');
+        $headers = ['Category', 'Item Count'];
+        $sheet->fromArray($headers, 'A1');
         $sheet->getStyle('A1:B1')->applyFromArray($this->headerStyle);
+        $sheet->freezePane('A2');
 
-        $sheet->setCellValue('A2', 'Total Items');
-        $sheet->setCellValue('B2', '=COUNTA(Items!B2:B' . self::MAX_ROWS . ')');
+        $row = 2;
+        foreach ($this->categories as $cat) {
+            $count = count($ingredientsByCat[$cat] ?? []);
+            $sheet->setCellValue('A' . $row, $cat);
+            $sheet->setCellValue('B' . $row, $count);
+            $row++;
+        }
 
-        $sheet->setCellValue('A3', 'Total Stock Value');
-        $sheet->setCellValue('B3', '=SUMPRODUCT(Items!E2:E' . self::MAX_ROWS . ',Items!H2:H' . self::MAX_ROWS . ')');
-
-        $sheet->setCellValue('A4', 'Low Stock Items');
-        $sheet->setCellValue('B4', '=SUMPRODUCT((Items!B2:B' . self::MAX_ROWS . '<>"")*(Items!H2:H' . self::MAX_ROWS . '<Items!F2:F' . self::MAX_ROWS . '))');
-
-        $sheet->setCellValue('A5', 'Filled Categories');
-        $sheet->setCellValue('B5', '=SUMPRODUCT((Items!C2:C' . self::MAX_ROWS . '<>"")/COUNTIF(Items!C2:C' . self::MAX_ROWS . ',Items!C2:C' . self::MAX_ROWS . '&""))');
-
-        $sheet->getStyle('B3')->getNumberFormat()->setFormatCode('#,##0.00');
+        $sheet->setCellValue('A' . $row, 'TOTAL');
+        $sheet->setCellValue('B' . $row, '=SUM(B2:B' . ($row - 1) . ')');
+        $sheet->getStyle('B' . $row)->getNumberFormat()->setFormatCode('#,##0');
 
         foreach (range('A', 'B') as $col) {
             $sheet->getColumnDimension($col)->setAutoSize(true);
         }
     }
 
-    private function getDelicatoIngredients(): array
+    private function getDelicatoIngredientsWithCategory(): array
     {
+        // Get items with category IDs
         $rows = \DB::table('menu_items as mi')
             ->join('menus as m', 'mi.menu_id', '=', 'm.id')
             ->join('branches as b', 'm.branch_id', '=', 'b.id')
+            ->select('mi.ingredients', 'mi.category_id', 'mi.unit_id')
             ->where('b.restaurant_id', self::DELICATO_RESTAURANT_ID)
             ->whereNotNull('mi.ingredients')
             ->where('mi.ingredients', '!=', '')
-            ->pluck('mi.ingredients');
+            ->get();
 
-        $raw = [];
-        foreach ($rows as $list) {
-            foreach (explode(',', $list) as $part) {
-                $part = trim($part);
-                if ($part !== '') {
-                    $raw[$part] = true;
+        $result = [];
+        foreach ($this->categories as $cat) {
+            $result[$cat] = [];
+        }
+
+        foreach ($rows as $row) {
+            $catName = $this->categoryIds[$row->category_id] ?? 'Other';
+            if (!isset($result[$catName])) {
+                $result[$catName] = [];
+            }
+
+            foreach (explode(',', $row->ingredients) as $part) {
+                $clean = $this->cleanName(trim($part));
+                if ($clean !== '' && !in_array($clean, $result[$catName], true)) {
+                    $result[$catName][] = $clean;
                 }
             }
         }
 
-        $cleaned = [];
-        foreach (array_keys($raw) as $name) {
-            $clean = $this->cleanName($name);
-            if ($clean !== '') {
-                $cleaned[$clean] = true;
-            }
+        // Sort ingredients within each category
+        foreach ($result as $cat => &$items) {
+            sort($items, SORT_NATURAL | SORT_FLAG_CASE);
         }
-
-        $result = array_keys($cleaned);
-        sort($result, SORT_NATURAL | SORT_FLAG_CASE);
 
         return $result;
     }
 
     private function cleanName(string $name): string
     {
-        // Handle parentheticals: anything inside () or {} brackets removed
         $name = preg_replace('/[({][^)\]}*[)}\]]/', '', $name);
-        // Handle trailing open paren without close
         $name = preg_replace('/\s*\([^)]*$/', '', $name);
-        // Handle trailing unmatched closing paren
         $name = preg_replace('/[^(]*\)\s*$/', '', $name);
         $name = preg_replace('/\s+/', ' ', $name);
         $name = trim(mb_convert_case(trim($name), MB_CASE_TITLE, 'UTF-8'));
