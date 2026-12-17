@@ -13,6 +13,112 @@ class ImportDelicatoInventoryItems extends Command
     private const DELICATO_BRANCH_ID = 9;
     private const MAX_ROWS = 1000;
 
+    // Keyword mapping for inferring units from ingredient names
+    private array $unitKeywords = [
+        'Piece' => ['piece', 'pc'],
+        'Gram' => ['g', 'grams', 'gr'],
+        'Kilogram' => ['kg', 'kilogram', 'kilo'],
+        'Liter' => ['l', 'liters', 'lt', 'liter'],
+        'Milliliter' => ['ml', 'milliliters', 'mls'],
+        'Bottle' => ['bottle', 'bot'],
+        'Box' => ['box', 'carton', 'crate'],
+        'Can' => ['can', 'tin', 'canned'],
+        'Dozen' => ['dozen', 'dz'],
+        'Package' => ['package', 'pkg', 'pack'],
+    ];
+
+    // Cache for units loaded from DB
+    private array $unitNameToId = [];
+
+    // Cache for categories loaded from DB  
+    private array $categoryNameToId = [];
+
+    private function loadUnits(): void
+    {
+        $units = \DB::table('units')
+            ->where('branch_id', self::DELICATO_BRANCH_ID)
+            ->get();
+        foreach ($units as $unit) {
+            $this->unitNameToId[$unit->name] = $unit->id;
+        }
+    }
+
+    private function loadCategories(): void
+    {
+        $categories = \DB::table('inventory_item_categories')
+            ->where('branch_id', self::DELICATO_BRANCH_ID)
+            ->get();
+        foreach ($categories as $cat) {
+            $this->categoryNameToId[$cat->name] = $cat->id;
+        }
+    }
+
+    /**
+     * Get default unit ID (first available unit)
+     */
+    private function getDefaultUnitId(): int
+    {
+        // Return first unit in cache (typically Piece)
+        return reset($this->unitNameToId);
+    }
+
+    /**
+     * Infer unit from ingredient name using keyword matching
+     */
+    private function inferUnit(string $ingredientName): int
+    {
+        $lowerName = strtolower($ingredientName);
+        
+        foreach ($this->unitKeywords as $unitName => $keywords) {
+            foreach ($keywords as $keyword) {
+                if (strpos($lowerName, $keyword) !== false || strpos($keyword, $lowerName) !== false) {
+                    if (isset($this->unitNameToId[$unitName])) {
+                        return $this->unitNameToId[$unitName];
+                    }
+                }
+            }
+        }
+        
+        // Fall back to default unit (Piece or first available)
+        return $this->getDefaultUnitId();
+    }
+
+    /**
+     * Infer category from ingredient name using keyword matching
+     */
+    private function inferCategory(string $ingredientName): string
+    {
+        $lowerName = strtolower($ingredientName);
+        
+        $categoryKeywords = [
+            'Meat & Poultry' => ['beef', 'pork', 'chicken', 'bacon', 'sausage', 'ham', 'meat', 'poultry', 'fish', 'fish fillet', 'meatballs', 'steak', 'patty', 'chops', 'ribs', 'liver', 'tuna', 'seafood'],
+            'Dairy & Eggs' => ['egg', 'milk', 'cheese', 'cream', 'butter', 'yogurt', 'dairy', 'cheddar', 'cream cheese', 'ice cream', 'ghee'],
+            'Fresh Produce' => ['tomato', 'onion', 'potato', 'carrot', 'cabbage', 'lettuce', 'spinach', 'avocado', 'fruit', 'mango', 'pineapple', 'banana', 'apple', 'lettuce', 'greens', 'vegetable', 'herb', 'ginger', 'seasonal fruits', 'mixed vegetables', 'cassava', 'avocado'],
+            'Herbs & Spices' => ['spice', 'spices', 'herb', 'ginger', 'garlic', 'curry', 'thai spices', 'punjabi spices', 'caribbean spices'],
+            'Dry Goods' => ['rice', 'noodle', 'pasta', 'spaghetti', 'macaroni', 'lentils', 'flour', 'sugar', 'salt', 'oil', 'cereal', 'quinoa', 'semolina', 'bread crumb', 'cornstarch', 'maize flour', 'ugali', 'wheat', 'noodles'],
+            'Beverages' => ['tea', 'coffee', 'espresso', 'milk', 'soda', 'juice', 'beverage', 'drink', 'champagne', 'wine', 'spirit', 'whisky', 'vodka', 'gin', 'rum', 'tequila', 'chocolate'],
+            'Condiments & Sauces' => ['sauce', 'glaze', 'marinade', 'ketchup', 'mayonnaise', 'mustard', 'BBQ', 'barbecue', 'soy sauce', 'vinegar'],
+            'Baking Supplies' => ['flour', 'sugar', 'yeast', 'baking', 'cake', 'cookie', 'pastry', 'bread', 'biscuit', 'wheat', 'cocoa', 'chocolate', 'icing', 'butter', 'shortening', 'oil', 'ice cream'],
+            'Oils & Vinegars' => ['oil', 'olive oil', 'vegetable oil', 'vinegar', 'citrus', 'fruit juice'],
+            'Frozen Foods' => ['frozen', 'ice cream', 'ice', 'frozen'],
+            'Cleaning Supplies' => ['soap', 'cleaner', 'detergent', 'cleaning', 'dish soap', 'paper towel', 'towel', 'lubricant'],
+            'Kitchen Equipment' => ['knife', 'plate', 'bowl', 'pan', 'pot', 'cutting board', 'spoon', 'fork', 'napkin', 'container', 'jar', 'bottle', 'tin'],
+            'Disposables' => ['napkin', 'towel', 'wrapper', 'bag', 'packing', 'box', 'packaging', 'foil', 'plastic', 'disposable'],
+            'Seafood' => ['fish', 'shrimp', 'prawn', 'crab', 'lobster', 'mussel', 'clam'],
+            'Canned Goods' => ['canned', 'pickle', 'jam', 'syrup', 'condiment', 'sauce'],
+        ];
+        
+        foreach ($categoryKeywords as $category => $keywords) {
+            foreach ($keywords as $keyword) {
+                if (strpos($lowerName, $keyword) !== false) {
+                    return $category;
+                }
+            }
+        }
+        
+        return 'Uncategorized';
+    }
+
     public function handle(): int
     {
         $templatePath = $this->option('template') 
@@ -22,6 +128,10 @@ class ImportDelicatoInventoryItems extends Command
             $this->error("Template not found at: $templatePath");
             return self::FAILURE;
         }
+
+        // Load categories and units from DB
+        $this->loadUnits();
+        $this->loadCategories();
 
         $reader = new Xlsx();
         $spreadsheet = $reader->load($templatePath);
@@ -56,16 +166,20 @@ class ImportDelicatoInventoryItems extends Command
                 continue;
             }
 
-            // Get category and unit IDs from branch 9
-            $categoryId = \DB::table('inventory_item_categories')
-                ->where('name', $category)
-                ->where('branch_id', self::DELICATO_BRANCH_ID)
-                ->value('id');
+            // Infer category if empty (from keyword matching)
+            if (empty($category)) {
+                $category = $this->inferCategory($name);
+            }
 
-            $unitId = \DB::table('units')
-                ->where('name', $unit)
-                ->where('branch_id', self::DELICATO_BRANCH_ID)
-                ->value('id');
+            // Infer unit if empty (from keyword matching)
+            if (empty($unit)) {
+                $unitId = $this->inferUnit($name);
+            } else {
+                $unitId = $this->unitNameToId[$unit] ?? null;
+            }
+
+            // Get category ID from cache
+            $categoryId = $this->categoryNameToId[$category] ?? null;
 
             if (!$categoryId) {
                 $this->warn("  Row $row: Category '$category' not found for branch " . self::DELICATO_BRANCH_ID);
