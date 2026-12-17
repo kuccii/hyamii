@@ -85,8 +85,9 @@ class ImportDelicatoInventoryItems extends Command
 
     /**
      * Infer category from ingredient name using keyword matching
+     * Returns category ID (int) to match how it's used in the import loop
      */
-    private function inferCategory(string $ingredientName): string
+    private function inferCategory(string $ingredientName): ?int
     {
         $lowerName = strtolower($ingredientName);
         
@@ -111,12 +112,22 @@ class ImportDelicatoInventoryItems extends Command
         foreach ($categoryKeywords as $category => $keywords) {
             foreach ($keywords as $keyword) {
                 if (strpos($lowerName, $keyword) !== false) {
-                    return $category;
+                    return $this->categoryNameToId[$category] ?? null;
                 }
             }
         }
         
-        return 'Uncategorized';
+        // Fall back to first available category ID instead of returning string
+        return $this->getDefaultCategoryId();
+    }
+
+    /**
+     * Get default category ID (first available category)
+     */
+    private function getDefaultCategoryId(): int
+    {
+        // Return first category ID in cache
+        return reset($this->categoryNameToId) ?: 0;
     }
 
     public function handle(): int
@@ -168,7 +179,9 @@ class ImportDelicatoInventoryItems extends Command
 
             // Infer category if empty (from keyword matching)
             if (empty($category)) {
-                $category = $this->inferCategory($name);
+                $categoryId = $this->inferCategory($name);
+            } else {
+                $categoryId = $this->categoryNameToId[$category] ?? null;
             }
 
             // Infer unit if empty (from keyword matching)
@@ -177,9 +190,6 @@ class ImportDelicatoInventoryItems extends Command
             } else {
                 $unitId = $this->unitNameToId[$unit] ?? null;
             }
-
-            // Get category ID from cache
-            $categoryId = $this->categoryNameToId[$category] ?? null;
 
             if (!$categoryId) {
                 $this->warn("  Row $row: Category '$category' not found for branch " . self::DELICATO_BRANCH_ID);
