@@ -177,8 +177,9 @@ class ImportDelicatoInventoryItems extends Command
                 continue;
             }
 
-            // Infer category if empty (from keyword matching)
-            if (empty($category)) {
+            // Infer category if empty or "Uncategorized" (from keyword matching)
+            // Template has "Uncategorized" written in some cells instead of being empty
+            if (empty($category) || $category === 'Uncategorized') {
                 $categoryId = $this->inferCategory($name);
             } else {
                 $categoryId = $this->categoryNameToId[$category] ?? null;
