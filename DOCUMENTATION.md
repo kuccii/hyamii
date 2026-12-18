@@ -666,4 +666,4 @@ Observers are auto-discovered and registered. When creating a new model, create 
 
 ---
 
-*This documentation was generated from the project source. For design-specific details, see `DESIGN.md`. For project memory and onboarding, see `AGENTS.md`.*
+*This documentation was generated from the project source. For design-specific details, see `DESIGN.md`. For project memory and onboarding, see `AGENTS.md`. For code-level internals (tenancy, tax engine, POS, printing, modules, risks), and for places where this overview disagrees with the code, see [`docs/INTERNALS.md`](docs/INTERNALS.md).*
