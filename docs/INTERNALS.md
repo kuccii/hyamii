@@ -125,7 +125,7 @@ They are applied by traits:
 | 169–263 | Restaurant admin: menus, items, tables, orders, KOTs, customers, staff, settings, `reports/*`, `payments/*`, `pos/*`, `/customer-display`, `/customer-order-board` | `auth`, Jetstream session, `verified`, `VerifyRestaurantAccess`, `CheckRestaurantPackage` | Controllers that render Livewire pages |
 | 265–293 | Super admin (`superadmin.` name prefix) | `SuperAdmin` | Restaurants, packages, invoices, settings, app-update, custom-modules, landing-sites |
 | 295–360 | Payment gateway success / cancel / webhook (Stripe, Razorpay, Flutterwave, PayPal, Payfast, Paystack, Paddle, Xendit, Tap, Epay, Mollie) | No auth. URLs matching the `*webhook*` exceptions are CSRF-exempt; `/tap/plan/webhook`, `/mollie/plan/webhook` and the POST success / failed callbacks are not. | `*PaymentController`, `SuperAdmin/*WebhookController` |
-| 362–367 | Print capture: GET `/receipt/{id}/preview` (points to a `preview()` method that **does not exist**), GET `/kot/{id}/preview/{kotPlaceid?}`, POST `/kot/png`, `/order/png`, `/report/png` | **none** (no auth, no tenant check; POSTs are CSRF-exempt via `*/png`) | `ViewPngController`. See §16. |
+| 362–372 | Print capture: GET `/kot/{id}/preview/{kotPlaceid?}` (auth, branch-scoped), POST `/kot/png`, `/order/png` (public but allowance-checked), POST `/report/png` (auth) | CSRF-exempt via `*/png` | `ViewPngController`. See §8 *Upload allowances*. |
 | 370–483 | `/posvue` (Vue POS), `api/pos/*` (`PosApiController`) and `ajax/pos/*` (`PosAjaxController`) | `auth`, Jetstream session, `verified`. **No `VerifyRestaurantAccess` or `CheckRestaurantPackage`.** | |
 | 486 | `POST deploy-webhook/{secret}` | secret in URL | Closure. See §16. |
 | 526 | `GET /inventory-template/delicato` | **none** | Downloads the Excel template from `storage/app/inventory_templates/` |
@@ -425,10 +425,14 @@ The assigned printer's `printing_choice` setting decides between two methods. Th
   6. The agent prints and reports back with `PATCH print-jobs/{id}` → `done` or `failed`.
   7. The scheduled task `cleanup:print-files` runs hourly and removes old files.
 - **Which printer:** the order printer comes from `MultipleOrder` (table `order_places`). KOT printers come from `KotPlace.printer_id`.
-- **Security:**
-  - The PNG / preview endpoints have no auth (§16).
-  - `PATCH /api/print-jobs/{id}` is not limited to the calling branch.
-  - In `development`, the desktop-key middleware falls back to the first branch when no key matches.
+- **Upload allowances** (added December 2026). `/kot/png` and `/order/png` have to stay open to guests, because shop checkout renders the kitchen ticket in the customer's browser. To make that safe:
+  1. Whenever the server asks a browser to render a print image (`PrinterSetting::generateKotImage` / `generateOrderImage`, or `previewKot`), it calls `ViewPngController::allowUpload($type, $id)`. That records `type:id` in the session for 10 minutes, keeping at most 100 entries.
+  2. The upload endpoints accept an id only if that allowance exists, or if a logged-in user's branch-scoped lookup finds the record. Otherwise they return 403.
+  3. **Any new code path that dispatches `save*ImageFromPrint` must call `allowUpload` first**, or its uploads will be rejected.
+- **Other print-route protections:**
+  - `/kot/{id}/preview` and `/report/png` require login.
+  - `PATCH /api/print-jobs/{id}` only accepts jobs that belong to the desktop key's branch.
+  - In `development`, the desktop-key middleware still falls back to the first branch when no key matches.
 
 ---
 
@@ -693,10 +697,7 @@ Ordered roughly by severity.
    - The default secret is `'changeme'` if `DEPLOY_SECRET` is not set.
    - The route runs `git pull`. If that fails, it **overwrites PHP files with content downloaded from a GitHub raw URL**.
    - Fix: set a long `DEPLOY_SECRET` on the VPS, remove the default, and delete the raw-download fallback. Or remove the route, since deploys are done over SSH.
-2. **Unauthenticated print endpoints, exposed across tenants** (`routes/web.php:362-367`, `ViewPngController`):
-   - `GET /kot/{id}/preview/{kotPlaceid?}` runs `Kot::findOrFail($id)` for a guest. Guests get no tenant scope, so **anyone can render any restaurant's KOT** (items, table, waiter) by stepping through ids.
-   - `POST /kot/png`, `/order/png`, `/report/png` are CSRF-exempt and unauthenticated. Anyone can overwrite `public/user-uploads/print/{type}-{id}.png`, the image the desktop agent then prints.
-   - `GET /receipt/{id}/preview` points to a `preview()` method that does not exist, so it just errors.
+2. ~~**Unauthenticated print endpoints, exposed across tenants.**~~ **Fixed in December 2026.** Anyone could render any restaurant's KOT through `/kot/{id}/preview` and overwrite print images through `/kot|order|report/png`. Those routes now require login or an upload allowance (§8). The dead `/receipt/{id}/preview` route was removed, and print-job updates are limited to the calling branch.
 3. **Other unauthenticated endpoints:**
    - `GET /inventory-template/delicato` exposes a tenant's stock template.
    - `GET /api/partner/orders/{status?}` has no auth middleware. It depends on the session branch, so it probably errors rather than leaking data.

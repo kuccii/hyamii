@@ -130,6 +130,12 @@ class PrintJobController extends Controller
             'printer'     => 'nullable|string',
         ]);
 
+        // A desktop agent may only update jobs of the branch its key belongs to
+        $branch = $request->get('branch');
+        if (!$branch || (int) $printJob->branch_id !== (int) $branch->id) {
+            return response()->json(['message' => 'Print job not found'], 404);
+        }
+
         $printJob->update([
             'status'     => $request->status,
             'error' => $request->has('error') ? $request->error : null,

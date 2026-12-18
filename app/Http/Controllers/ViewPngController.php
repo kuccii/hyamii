@@ -12,12 +12,60 @@ use App\Helper\Files;
 
 class ViewPngController extends Controller
 {
+    private const UPLOAD_ALLOWANCE_KEY = 'print_image_upload_allowances';
+    private const UPLOAD_ALLOWANCE_TTL = 600; // seconds
+    private const UPLOAD_ALLOWANCE_MAX = 100;
+
+    /**
+     * Record in the current session that the browser may upload the print
+     * image for this record. Called whenever the server asks the browser to
+     * render a KOT/order image (staff POS or guest shop checkout), so the
+     * unauthenticated upload endpoints only accept images the server requested.
+     */
+    public static function allowUpload(string $type, $id): void
+    {
+        $now = time();
+        $allowances = array_filter(
+            (array) session(self::UPLOAD_ALLOWANCE_KEY, []),
+            fn ($expires) => $expires > $now
+        );
+        $allowances[$type . ':' . (int) $id] = $now + self::UPLOAD_ALLOWANCE_TTL;
+
+        if (count($allowances) > self::UPLOAD_ALLOWANCE_MAX) {
+            asort($allowances);
+            $allowances = array_slice($allowances, -self::UPLOAD_ALLOWANCE_MAX, null, true);
+        }
+
+        session([self::UPLOAD_ALLOWANCE_KEY => $allowances]);
+    }
+
+    private function uploadAllowed(string $type, int $id): bool
+    {
+        $allowances = (array) session(self::UPLOAD_ALLOWANCE_KEY, []);
+        if (($allowances[$type . ':' . $id] ?? 0) > time()) {
+            return true;
+        }
+
+        // Logged-in staff may re-upload images for records in their own branch
+        // (global BranchScope limits the lookup to the current branch).
+        if (auth()->check()) {
+            return match ($type) {
+                'kot' => Kot::whereKey($id)->exists(),
+                'order' => \App\Models\Order::whereKey($id)->exists(),
+                default => false,
+            };
+        }
+
+        return false;
+    }
+
     // Render your Blade view (with data) inside a capture wrapper
 
-    // Preview KOT for image capture
+    // Preview KOT for image capture (auth required; BranchScope limits to the user's branch)
     public function previewKot($id, $kotPlaceid = null)
     {
         $kot = Kot::with('items', 'order.waiter', 'table')->findOrFail($id);
+        self::allowUpload('kot', $kot->id);
         $kotPlaceid = $kotPlaceid ?? 1;
 
         $printerSetting = $kot->kotPlace?->printerSetting;
@@ -37,6 +85,10 @@ class ViewPngController extends Controller
             'mono'         => 'nullable|boolean',  // pure B/W for thermal
         ]);
 
+        if (!$this->uploadAllowed('kot', (int) $data['kot_id'])) {
+            return response()->json(['ok' => false, 'message' => 'Not allowed'], 403);
+        }
+
         return $this->storeImage($data, 'kot', $data['kot_id']);
     }
 
@@ -49,6 +101,10 @@ class ViewPngController extends Controller
             'width'        => 'nullable|integer',  // final width (px) e.g. 512 or 384
             'mono'         => 'nullable|boolean',  // pure B/W for thermal
         ]);
+
+        if (!$this->uploadAllowed('order', (int) $data['order_id'])) {
+            return response()->json(['ok' => false, 'message' => 'Not allowed'], 403);
+        }
 
         return $this->storeImage($data, 'order', $data['order_id']);
     }

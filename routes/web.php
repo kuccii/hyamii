@@ -359,12 +359,16 @@ Route::post('/webhook/mollie-webhook/{hash}', [MolliePaymentController::class, '
 Route::match(['get', 'post'], '/mollie/success', [MolliePaymentController::class, 'paymentMainSuccess'])->name('mollie.success');
 Route::match(['get', 'post'], '/mollie/failed', [MolliePaymentController::class, 'paymentFailed'])->name('mollie.failed');
 
-Route::get('/receipt/{id}/preview', [ViewPngController::class, 'preview']); // shows the view to capture
-Route::get('/kot/{id}/preview/{kotPlaceid?}', [ViewPngController::class, 'previewKot'])->name('kot.preview'); // shows KOT view to capture
+// Print image capture. KOT/order uploads stay reachable for guests (shop checkout renders
+// the kitchen ticket in the customer's browser) but only accept ids the server asked this
+// session to render, or records in the logged-in user's branch (see ViewPngController).
+Route::get('/kot/{id}/preview/{kotPlaceid?}', [ViewPngController::class, 'previewKot'])
+    ->middleware(['auth', config('jetstream.auth_session')])->name('kot.preview'); // shows KOT view to capture
 
 Route::post('/kot/png', [ViewPngController::class, 'storeKot'])->name('kot.png.store'); // saves KOT PNG
 Route::post('/order/png', [ViewPngController::class, 'storeOrder'])->name('order.png.store'); // saves Order PNG
-Route::post('/report/png', [ViewPngController::class, 'storeReport'])->name('report.png.store'); // saves Report PNG
+Route::post('/report/png', [ViewPngController::class, 'storeReport'])
+    ->middleware(['auth', config('jetstream.auth_session')])->name('report.png.store'); // saves Report PNG (staff only)
 
 
 Route::middleware(['auth', config('jetstream.auth_session'), 'verified'])->group(function () {

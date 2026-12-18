@@ -62,6 +62,9 @@ trait PrinterSetting
             // Add a small delay to prevent race conditions when multiple KOTs are printed simultaneously
             usleep(200000); // 200ms delay
 
+            // Let this session upload the rendered image (see ViewPngController::storeKot)
+            \App\Http\Controllers\ViewPngController::allowUpload('kot', $kotId);
+
             // Use html-to-image approach by dispatching a JavaScript event
             // This will trigger the image capture in the frontend
             $this->dispatch('saveKotImageFromPrint', $kotId, $kotPlaceId, $content);
@@ -210,6 +213,9 @@ trait PrinterSetting
         try {
             // Add a delay to prevent conflicts with KOT image generation
             usleep(500000); // 500ms delay
+
+            // Let this session upload the rendered image (see ViewPngController::storeOrder)
+            \App\Http\Controllers\ViewPngController::allowUpload('order', $orderId);
 
             // Use html-to-image approach by dispatching a JavaScript event
             // This will trigger the image capture in the frontend
